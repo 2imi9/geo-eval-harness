@@ -43,6 +43,8 @@ Unreleased
 
 * ``flops`` chooses its default inputs from the model: Sentinel-1 checkpoints use VV and VH from Kuro Siwo, fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. Segmentation uses the selected inputs unless ``--seg-band-configs`` is set.
 
+* ``--methods few_shot`` runs the linear probe on episodes of ``k`` training examples per class, set by ``classification.few_shot``. Rows use the method ``linear-fewshot`` and the new ``shots`` and ``episode_seed`` columns.
+
 0.5.0 (2026-11-23)
 ------------------
 
