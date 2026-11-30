@@ -37,6 +37,10 @@ CPU = torch.device("cpu")
 
 pytestmark = pytest.mark.usefixtures("isolated_torch_rng")
 
+_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
+
+type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
+
 
 class _TinyConvNet(nn.Module):
     """Small backbone with known convolution and linear costs."""
@@ -154,20 +158,14 @@ def test_unknown_probe_head_is_rejected():
         _probe_gflops(_WidthModel(8).eval(), (3, 32, 32), CPU, "typo", 10)
 
 
-class _PatchModel(nn.Module):
-    def __init__(self, patch: int) -> None:
-        super().__init__()
-        self.patch_embed = nn.Conv2d(3, 8, kernel_size=patch, stride=patch)
-        self.patch_embed.patch_size = (patch, patch)
+@pytest.mark.parametrize("pad", [True, False])
+def test_n_tokens_matches_patch_embedding_at_sweep_sizes(*, pad: bool) -> None:
+    from timm.layers import PatchEmbed
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.patch_embed(x).flatten(2).transpose(1, 2)
-
-
-def test_n_tokens_tracks_image_size_over_patch_squared():
-    model = _PatchModel(16)
-    assert _n_tokens(model, 224) == (224 // 16) ** 2 == 196
-    assert _n_tokens(model, 112) == (112 // 16) ** 2 == 49
+    embed = PatchEmbed(img_size=None, patch_size=14, embed_dim=4, dynamic_img_pad=pad)
+    for size in (224, 256, 512):
+        tokens = embed(torch.zeros(1, 3, size, size))
+        assert _n_tokens(embed, size) == tokens.shape[1]
 
 
 def test_n_tokens_does_not_treat_physical_patch_size_as_pixel_stride():
@@ -196,9 +194,6 @@ class _TapModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = self.layer4(self.layer3(self.layer2(self.layer1(x))))
         return x.mean(dim=(-2, -1))
-
-
-_TAP_LAYERS = ["layer4", "layer3", "layer2", "layer1"]
 
 
 def _seg_cfg(layers: list[str], head_type: str) -> SegmentationConfig:
@@ -407,7 +402,7 @@ def test_completed_profile_survives_incompatible_segmentation_head(
         ValueError("input channels implementation is broken"),
     ],
 )
-def test_forward_pass_only_skips_explicit_band_errors(flops_config, monkeypatch, caplog, error):
+def test_forward_pass_reports_band_errors(flops_config, monkeypatch, caplog, error):
     class BrokenForward(nn.Module):
         def forward(self, images):
             raise error
@@ -416,14 +411,12 @@ def test_forward_pass_only_skips_explicit_band_errors(flops_config, monkeypatch,
         "geo_eval_harness.flops_pipeline.build_model", lambda *args, **kwargs: BrokenForward()
     )
     if isinstance(error, BandCompatibilityError):
-        main(flops_config)
+        with pytest.raises(BandCompatibilityError, match="No compatible inputs"):
+            main(flops_config)
         assert "unsupported selection" in caplog.text
     else:
         with pytest.raises(ValueError, match="implementation is broken"):
             main(flops_config)
-
-
-type FlopsRun = tuple[FlopsConfig, list[dict[str, object]], list[str]]
 
 
 @pytest.fixture

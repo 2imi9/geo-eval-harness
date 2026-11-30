@@ -88,8 +88,42 @@ TerraFM
      kwargs:
        checkpoint_path: checkpoints/TerraFM-B.pth
    datasets: [m-eurosat]
+   input:
+     bands: all
 
-The presets default to dataset z-scoring. With ``--normalization model``, the wrapper converts Sentinel-2 inputs to DN and linear-power Sentinel-1 inputs to dB, then applies TerraFM's ``(x - (mean - 2 * std)) / (4 * std)`` scaling. ``model.kwargs.native_stats`` selects ``pretrain`` statistics (default) or ``dataset`` statistics for that scaling. With ``pretrain`` statistics, Sentinel-1 bands must declare unit ``db`` or ``linear_power``; other SAR inputs raise an error. The 12-band Sentinel-2 order follows Major-TOM L2A, excluding B10; this ordering is assumed rather than documented upstream. Each preset processes one modality, and checkpoint loading rejects missing or mismatched weights.
+The Sentinel-2 stems take the 12-band order described below, so the example selects ``bands: all``; with the default ``rgb`` selection, feature extraction fails with a missing-band error. The presets default to dataset z-scoring. With ``--normalization model``, the wrapper converts Sentinel-2 inputs to DN and linear-power Sentinel-1 inputs to dB, then applies TerraFM's ``(x - (mean - 2 * std)) / (4 * std)`` scaling. ``model.kwargs.native_stats`` selects ``pretrain`` statistics (default) or ``dataset`` statistics for that scaling. With ``pretrain`` statistics, Sentinel-1 bands must declare unit ``db`` or ``linear_power``; other SAR inputs raise an error. The 12-band Sentinel-2 order follows Major-TOM L2A, excluding B10; this ordering is assumed rather than documented upstream. Each preset processes one modality, and checkpoint loading rejects missing or mismatched weights.
+
+MMEarth
+^^^^^^^
+
+``mmearth/convnextv2_atto`` loads the 12-band Sentinel-2 ConvNeXt-V2 Atto encoder from `MMEarth <https://github.com/vishalned/MMEarth-train>`_ (`ECCV 2024 <https://arxiv.org/abs/2405.02771>`_). The official FCMAE checkpoint downloads from ERDA into the torch hub cache. You can also supply the downloaded file with ``model.kwargs.checkpoint_path``. Both paths verify its SHA-256 before loading.
+
+The encoder takes B8A before B08. For missing coastal aerosol (B01) and water vapour (B09), it uses blue (B02) and narrow NIR (B8A), respectively. The default dataset normalization uses each source band's statistics. With ``--normalization model``, the encoder converts optical bands to Sentinel-2 DN and applies the MMEarth64 L2A statistics. Set ``model.kwargs.s2_level: l1c`` for L1C inputs.
+
+Classification uses the 320-dimensional normalized, global-average-pooled embedding. Segmentation uses the four resolution stages. Set ``--image-size none`` to evaluate at the dataset's native resolution.
+
+SkySense HR
+^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.SkySenseHRBench` (preset ``skysense/hr``) wraps the 655M-parameter Swin Transformer V2-Huge RGB encoder from `SkySense <https://github.com/Jack-bo1220/SkySense>`_ (CVPR 2024).
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model skysense/hr --dataset m-eurosat
+
+The official checkpoints are released through a Notion page for non-commercial research use only. The wrapper downloads the safetensors weights from `BiliSakura/SkySense-transformers <https://huggingface.co/BiliSakura/SkySense-transformers>`_ at a pinned commit, verifies their SHA-256 digest (or a local ``model.kwargs.checkpoint_path`` copy), and loads them into a native Swin V2 backbone without ``trust_remote_code``; the upstream non-commercial terms still apply to the weights. Embeddings mean-pool the final 2816-channel feature map, and segmentation reads the four multi-scale stage outputs (``layers.3`` through ``layers.0``). Inputs default to 256 px so the last stage fills its 8×8 window without padding; ``--normalization model`` scales RGB inputs to display ``[0, 1]`` and applies ImageNet statistics.
+
+CrossEarth-SAR
+^^^^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.CrossEarthSARBench` wraps the physics-guided sparse Mixture-of-Experts ViT encoders from `CrossEarth-SAR <https://github.com/VisionXLab/CrossEarth-SAR>`_ (`arXiv:2603.12008 <https://arxiv.org/abs/2603.12008>`_). Presets ``crossearth_sar/vit_s`` (6 experts), ``crossearth_sar/vit_b`` (6 experts), and ``crossearth_sar/vit_l`` (5 experts) download backbone-only safetensors weights from `isaaccorley/CrossEarth-SAR <https://huggingface.co/isaaccorley/CrossEarth-SAR>`_ (extracted from the CrossEarth-SAR-200K checkpoints in `conquer997/CrossEarth-SAR <https://huggingface.co/conquer997/CrossEarth-SAR>`_) at a pinned commit and verify their SHA-256 digests before loading without ``mmseg`` or ``mmengine``.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model crossearth_sar/vit_s --dataset sen1floods11-s1
+   $ geo-eval-harness run --model crossearth_sar/vit_b --dataset openearthmap-sar --normalization model
+
+The presets select all bands and extract 1 to 3 SAR channels (sensors ``s1``, ``sar``, ``s1_asc``, ``s1_desc``, or 3-channel grayscale SAR such as ``caffe`` and ``bright-post-sar-rgb``), expanding single-band SAR to ``[x, x, x]`` and dual-polarization inputs to ``[vv, vh, (vv + vh) / 2]``. Non-SAR datasets and >3-band SAR selections raise ``BandCompatibilityError``. With ``--normalization model``, 8-bit ``[0, 255]`` and ``[0, 1]`` SAR intensity inputs scale to ``[0, 1]`` with ImageNet statistics; dB, linear-power, and signed SAR inputs require ``--normalization dataset``. Embeddings apply final LayerNorm and patch-mean pooling (``pool: mean``, ``cls``, or ``both``); segmentation hooks intermediate transformer blocks (``blocks.11/8/5/2`` for ViT-S/B and ``blocks.23/15/11/7`` for ViT-L) and LoRA adapts dense attention projections. Segmentation runs in float32 (``amp: off`` with a float32 feature cache) because the MoE blocks overflow float16 once LoRA adapts the backbone.
 
 SMARTIES
 ^^^^^^^^
@@ -113,6 +147,23 @@ The presets default to ``--normalization model``, SMARTIES' pretraining preproce
 Sentinel-2 uses the L2A statistics (BigEarthNet) unless ``s2_level: l1c`` selects the L1C statistics (fMoW-Sentinel). The presets select L1C for EuroSAT, BrickKiln, So2Sat, Sen1Floods11, and OSCD.
 
 Upstream downstream evaluations compute percentiles per dataset instead, which ``BandSpec`` does not record. Bands without pretraining statistics fail under ``model``; the presets use ``dataset`` normalization for Dynamic EarthNet, SpaceNet 2, both ForestNets, Infra-Bench CLS, and OpenEarthMap-SAR (``--bands vv,vh``). Aerial NIR and SAR bands without a declared ``BandSpec.unit`` elsewhere need ``--normalization dataset``.
+
+SatMAE++
+^^^^^^^^
+
+The ``satmaepp/rgb_vit_l`` preset runs the ViT-L/16 encoder pretrained on fMoW-RGB by `Noman et al. (CVPR 2024) <https://github.com/techmn/satmae_pp>`_. The wrapper orders channels as BGR for the OpenCV-trained checkpoint. With model normalization it stretches Sentinel-2 DN and reflectance to display RGB and standardizes with the fMoW-RGB statistics.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model satmaepp/rgb_vit_l --dataset m-eurosat --normalization model
+
+The default input is 224 pixels. Use ``--image-size`` to select another multiple of 16. Position embeddings are interpolated to the selected patch grid. The default pooling is patch mean, with ``cls`` and ``both`` available through ``model.kwargs.pool``.
+
+The ``satmaepp/s2_vit_l`` preset uses a ViT-L/8 pretrained on fMoW-Sentinel at 96 pixels (or any multiple of 8 via ``--image-size``). It projects three Sentinel-2 band groups independently: B02/B03/B04/B08, B05/B06/B07/B8A, and B11/B12. Each spatial patch yields three tokens. Segmentation averages corresponding patch features across those groups. Model normalization clips per-band DN to two standard deviations around the fMoW-Sentinel mean and quantizes to 8-bit intensities.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model satmaepp/s2_vit_l --dataset m-eurosat --normalization model
 
 Random Convolutional Features (RCF)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -247,8 +298,8 @@ extraction. Nonfinite inputs are rejected, and float32 overflow raises a
 descriptive error. The model never resizes inputs: normal benchmark runs
 inherit ``input.image_size: 224`` and bilinear interpolation.
 
-timm — ImageNet-pretrained CNNs and ViTs
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+timm — pretrained CNNs and ViTs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :class:`~geo_eval_harness.models.TimmPatchBenchModel`.  Configs under
 :file:`src/geo_eval_harness/conf/model/timm/` cover ResNet, ConvNeXt,
@@ -317,11 +368,41 @@ RGB-only self-supervised checkpoints from torchgeo's model hub.
    $ geo-eval-harness run --model torchgeo/panopticon --dataset m-eurosat --bands all
    $ geo-eval-harness run --model torchgeo/deo_s2 --dataset m-eurosat --bands all
 
+   $ # DeCUR
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_decur --dataset m-eurosat --normalization model
+   $ geo-eval-harness run --model torchgeo/resnet50_s1_all_decur --dataset sen1floods11-s1 --normalization model
+
+   $ # FG-MAE
+   $ geo-eval-harness run --model torchgeo/vitb16_s2_all_fgmae --dataset m-eurosat --image-size 256
+   $ geo-eval-harness run --model torchgeo/vitb16_s1_grd_fgmae --dataset sen1floods11-s1
+
+   $ # CLOSP and GeoCLOSP
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_closp --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model torchgeo/resnet50_s1_grd_geoclosp --dataset sen1floods11-s1 --bands all
+
+   $ # Satlas multi-image multispectral Sentinel-2
+   $ geo-eval-harness run --model torchgeo/swinv2b_s2ms_satlas_mi --dataset m-eurosat --bands all --normalization model
+
+   $ # SoftCon
+   $ geo-eval-harness run --model torchgeo/vitb14_dinov2_s2_all_softcon --dataset m-eurosat --bands all --normalization model
+   $ geo-eval-harness run --model torchgeo/vits14_dinov2_s1_grd_softcon --dataset sen1floods11-s1 --bands all
+
+   $ # SeCo-Eco
+   $ geo-eval-harness run --model torchgeo/resnet50_s2_all_seco_eco --dataset m-eurosat --bands all
+
+:class:`~geo_eval_harness.models.TorchGeoViTBench` uses the grid selected by ``--image-size``. It interpolates positional embeddings and zero-pads partial edge patches. Classification supports ``pool: mean``, ``cls``, and ``both``. Segmentation uses ``blocks.*`` hooks. Model-native normalization supports Sentinel-1 VV/VH and 13-band Sentinel-2 L1C weights. Other ViT weights can use dataset normalization.
+
+SoftCon Sentinel-2 presets and the SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) use ``clip_sigma: 2.0``, matching the mean ± 2 std min-max scaling of their pretraining data. Under ``--normalization model``, the mean maps to 0.5 and values two standard deviations below and above it map to 0 and 1. Values outside that range are clipped.
+
+SeCo-Eco requires all twelve Sentinel-2 L2A bands. Dataset normalization is the preset default and scored highest on EuroSAT. With ``--normalization model``, the checkpoint divides digital numbers by 10,000.
+
+Sentinel-1 GRD checkpoints select VV and VH by name. With ``--normalization model``, the model converts bands declared as linear power to dB before applying the checkpoint's channel statistics.
+
 SeCo ResNet presets support ``--normalization model`` with ordered RGB bands. Sentinel-2 DN and reflectance are converted to the 8-bit scale used by SeCo's image export, then clipped and quantized with its RGB quantiles before ImageNet normalization. The spatial size follows the run configuration. Other band sets can use dataset normalization.
 
 Scale-MAE constructs its positional grid at the resolved input size. With ``--image-size none``, image runs and profiling use the dataset's native spatial size. The size must be a multiple of the 16-pixel patch; other sizes are rejected because the patch embedding would drop the trailing pixels.
 
-:class:`~geo_eval_harness.models.TorchGeoCromaBench` (``torchgeo/croma_base``, ``torchgeo/croma_large``) runs CROMA's optical Sentinel-2 encoder at 120 px by default; ``--normalization model`` applies CROMA's per-dataset mean ± ``std_multiplier`` × std clipping to ``[0, 1]``. :class:`~geo_eval_harness.models.TorchGeoPanopticonBench` (``torchgeo/panopticon``) embeds each channel using its ``BandSpec`` wavelength in nm on a stride-14 ViT-B/14 (input sizes must be multiples of 14; 224 px by default). :class:`~geo_eval_harness.models.TorchGeoDEOBench` (``torchgeo/deo_rgb``, ``torchgeo/deo_s2``) wraps DEO's Swin-B RGB and 10-band Sentinel-2 encoders with ``--normalization model`` by default and accepts any positive multiple of 32 for ``target_size`` (224 px by default).
+:class:`~geo_eval_harness.models.TorchGeoCromaBench` (``torchgeo/croma_base``, ``torchgeo/croma_large``) runs CROMA's optical Sentinel-2 encoder at 120 px by default; ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` set ``modality: sar`` to run its radar encoder on Sentinel-1 VV and VH. ``--normalization model`` applies CROMA's per-dataset mean ± ``std_multiplier`` × std clipping to ``[0, 1]``; for the radar presets it requires VV and VH in dB. :class:`~geo_eval_harness.models.TorchGeoPanopticonBench` (``torchgeo/panopticon``) embeds each channel using its ``BandSpec`` wavelength in nm on a stride-14 ViT-B/14 (input sizes must be multiples of 14; 224 px by default). :class:`~geo_eval_harness.models.TorchGeoDEOBench` (``torchgeo/deo_rgb``, ``torchgeo/deo_s2``) wraps DEO's Swin-B RGB and 10-band Sentinel-2 encoders with ``--normalization model`` by default and accepts any positive multiple of 32 for ``target_size`` (224 px by default).
 
 OlmoEarth (AI2)
 ^^^^^^^^^^^^^^^
@@ -440,7 +521,7 @@ The ``version`` parameter selects the weight family:
    (default ``dataset``). Each model receives the corresponding internal strategy through
    :class:`~geo_eval_harness.models.BenchModel`; use ``model`` for
    wrappers that declare pretrained input units / statistics, or ``none``
-   when a backbone owns all normalization internally.
+   when a backbone owns all normalization internally. OlmoEarth normalizes each sensor itself, as described next: ``--normalization`` does not change its inputs, and its result rows record ``model_native``.
 
    GeoBench delivers Landsat imagery (e.g. ``m-forestnet``) as uint8
    [0, 255], a scale OlmoEarth's pretrained Landsat statistics (fit on real
@@ -465,7 +546,7 @@ The ``version`` parameter selects the weight family:
    inherit the built-in default. To force a specific size, pass
    ``--image-size 224`` or use ``--image-size none`` for native resolution.
    Explicit run YAML also overrides the preset. The effective size is recorded in the CSV and
-   in the resume cache key.
+   in the resume cache key. Most OlmoEarth presets also set ``model.kwargs.min_image_size: 64``, so the wrapper bilinearly upsamples any tile side shorter than 64 px to 64 px.
 
    OlmoEarth's position encodings take the ground resolution of the input pixels, ``input_res``: 10 m for Sentinel-2 and Sentinel-1, 30 m for Landsat and 1 m for aerial imagery, unless ``model.kwargs.input_res`` sets the resolution of the native pixels. A run that resizes tiles multiplies it by the tile side before the resize over the resized side, so 512 px Sentinel-2 tiles resized to 224 px are encoded at about 22.9 m. The side is read from the first training tile, and tiles that are not square before the resize are rejected; evaluate those with ``--image-size none``.
 
@@ -485,6 +566,21 @@ SHA-256 verified before loading, as is a local copy passed as ``checkpoint_path`
 The ViT layers bake their RoPE grid in at construction, so the encoder is built
 for one fixed input size (``input.image_size``, 224 by default) and rejects
 any other size at forward time.  ``--image-size none`` is therefore not supported.
+
+Remote-sensing CLIP vision encoders
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:class:`~geo_eval_harness.models.CLIPVisionBench` loads a pinned, SHA-256-verified vision tower into timm. To use a local copy, set ``model.kwargs.checkpoint_path``. The default input is RGB at 224 pixels with OpenAI CLIP normalization. Sentinel-2 DN and reflectance inputs use a display stretch that saturates at 3558 DN (reflectance 0.3558).
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model clip/skyclip_vit_b32 --dataset m-eurosat
+
+SkyCLIP offers ViT-B/32 and ViT-L/14 under ``clip/skyclip_vit_b32`` and ``clip/skyclip_vit_l14``. The default ``pool: proj`` returns the projected image embedding. ViTs also accept ``cls``, ``mean``, and ``both`` for pre-projection tokens. Set ``model.kwargs.normalize: true`` for unit-length embeddings.
+
+RemoteCLIP provides ``clip/remoteclip_rn50``, ``clip/remoteclip_vit_b32``, and ``clip/remoteclip_vit_l14``. The ResNet preset uses ``pool: mean``, which averages the 2048-d final feature map and probes better than the attention-pooled projection. Set ``pool: proj`` for the 1024-d CLIP image embedding.
+
+GeoRSCLIP provides ``clip/georsclip_vit_b32``, ``clip/georsclip_vit_l14``, and ``clip/georsclip_vit_h14``. The B/32 and L/14 checkpoints use QuickGELU.
 
 AnySat
 ^^^^^^
@@ -526,8 +622,7 @@ calls that block through a custom method.  The fusion blocks ``model.model.block
 1536-channel sub-patch output through ``dense_tap``.
 
 AnySat's hub code imports a top-level ``src`` package, and so does UniverSat's.  The two
-models therefore cannot be loaded in the same process.  Presets refuse datasets in AnySat's
-pretraining data (TreeSatAI, FLAIR) and sub-metre SAR, for which AnySat has no projector.
+models therefore cannot be loaded in the same process.  Presets refuse TreeSatAI and FLAIR, which are in AnySat's pretraining data; sub-metre SAR, for which AnySat has no projector; and ``m-pv4ger`` and ``m-brick-kiln``, which have no verified AnySat mapping.
 
 UniverSat
 ^^^^^^^^^
@@ -622,6 +717,24 @@ cloud segmentation on Sentinel-2 (``cloudsen12``) and ETCI 2021 Sentinel-1 flood
 that is not in the benchmark.  The code is licensed CC BY-NC-SA 4.0 and the
 weights CC BY-SA 4.0, as stated on GitHub and Hugging Face respectively.
 
+RAMEN
+^^^^^
+
+:class:`~geo_eval_harness.models.RamenBench` wraps RAMEN (ViT-B; `Houdré et al., CVPR 2026 <https://arxiv.org/abs/2512.05025>`_), a resolution-adjustable encoder pretrained by masked autoencoding on FLAIR-HUB, WorldStrat, and MMEarth. The preset is ``ramen_base``. The encoder is reimplemented from `nicolashoudre/RAMEN <https://github.com/nicolashoudre/RAMEN>`_ at a pinned commit, because upstream ships it inside a PANGAEA fork rather than as a library. Weights come from a pinned commit of `nicolashoudre/RAMEN <https://huggingface.co/nicolashoudre/RAMEN>`_ on Hugging Face and are checked against their SHA-256 digest.
+
+.. code-block:: console
+
+   $ geo-eval-harness run --model ramen_base --dataset m-eurosat --bands all
+   $ geo-eval-harness run --model ramen_base --dataset sen1floods11-s1 --bands all
+
+RAMEN has no patch embedding. It projects every pixel to a token from its channels' wavelengths or polarisations, resamples that feature map from ``input_gsd`` to ``target_gsd``, and attends over one token per pixel of the resampled grid for each modality. The wrapper adapts each input as follows:
+
+* It groups channels by sensor into modalities. Sentinel-2 bands take the wavelengths of RAMEN's pretraining config by canonical name, and other optical bands use their declared ``wavelength_um``. Sentinel-1 VV, VH, HV, and HH in dB use the radar projector's ascending vectors (``s1``, ``sar``, ``s1_asc``) or descending ones (``s1_desc``), including PASTIS ``_asc``/``_desc`` band names. SAR in linear power or without a declared unit, derived SAR bands, elevation, and optical bands without a wavelength raise ``BandCompatibilityError``.
+* Tiles keep their native size (``input.image_size: null``); resized runs scale ``input_gsd`` to preserve each tile's ground extent. ``input_gsd`` defaults to 10 m, and the preset overrides non-10 m datasets (HLS, Landsat, AID at an approximate 1 m, TreeSatAI, m-pv4ger, UC Merced, LoveDA, HOTOSM, LEVIR-CD); set ``model.kwargs.input_gsd`` for other non-10 m datasets. FLAIR-HUB, which overlaps FLAIR #2, is part of RAMEN's pretraining data.
+* ``target_gsd`` sets the token grid to ``int(side * input_gsd / target_gsd)`` per side (40 m by default, raised for larger tiles to stay near 32 x 32 tokens). ``max_tokens`` (4,096) rejects larger grids.
+
+Classification embeddings average each modality's final normed tokens and concatenate modalities (width ``768 * M``). Segmentation hooks ``norm`` and intermediate ``blocks.<i>`` (``norm``, ``blocks.7``, ``blocks.5``, ``blocks.3`` by default, matching upstream's ``output_layers``) reshaped to ``[B, M * 768, h, w]`` via ``tokens_to_grid``. Model normalization is not offered, since RAMEN standardizes inputs with per-dataset statistics in pretraining and evaluation.
+
 Adding a new model
 ------------------
 
@@ -644,8 +757,7 @@ hosting weights, and submitting a PR.
 
    * **Do not put** ``bands`` **in the model YAML.**  The runner reads the
      current dataset's :class:`~geo_eval_harness.datasets.BandSpec` list
-     and injects it into the constructor automatically.  Adding ``bands`` to
-     the YAML causes a ``TypeError`` (duplicate keyword argument).
+     and injects it into the constructor automatically, replacing any ``bands`` entry under ``kwargs``.
    * Forward the constructor's ``normalization`` argument to ``BenchModel``. Wrappers that always normalize internally declare ``handles_own_normalization = True``; see :doc:`eval_own_model` for the complete pattern.
 
 For segmentation models, also pick the

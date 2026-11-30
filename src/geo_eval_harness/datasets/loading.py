@@ -50,6 +50,8 @@ _REGISTRY_SPEC: dict[str, tuple[str, str, Literal["classification", "segmentatio
     "resisc45": ("resisc45", "RESISC45", "classification"),
     "ucmerced": ("ucmerced", "UCMerced", "classification"),
     # other classification
+    "eurosat-sar": ("eurosat_sar", "EuroSATSAR", "classification"),
+    "eurosat-sar-spatial": ("eurosat_sar", "EuroSATSARSpatial", "classification"),
     "aid": ("aid", "AID", "classification"),
     "infrabench-cls": ("infrabench_cls", "InfraBenchCLS", "classification"),
     "eurosat-l": ("landsatbench", "EuroSATL", "classification"),
@@ -119,10 +121,8 @@ def download_name(name: str) -> str:
     """Return the dataset name whose download provides *name*."""
     if name == "bright-post-sar-rgb":
         return "bright-post-sar"
-    if name == "eurosat-spatial":
-        return "eurosat"
-    if name == "eurosat-l-spatial":
-        return "eurosat-l"
+    if name in {"eurosat-spatial", "eurosat-l-spatial", "eurosat-sar-spatial"}:
+        return name.removesuffix("-spatial")
     if name.startswith("planteur_loio_") and name in _REGISTRY_SPEC:
         return "planteur"
     return name
@@ -135,6 +135,7 @@ def download_command(name: str) -> str:
         return f"geo-eval-harness download geobench_v1 --datasets {name}"
     if name in {
         "eurosat",
+        "eurosat-sar",
         "resisc45",
         "ucmerced",
         "aid",
@@ -247,6 +248,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
     interpolation: str = "bilinear",
     bands: "str | Iterable[str] | None" = "rgb",
     time_steps: int | None = None,
+    shuffle_train: bool = True,
 ) -> tuple:
     """Load benchmark dataset splits and dataloaders.
 
@@ -269,6 +271,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         time_steps: Number of acquisition dates per sample.  Only accepted by
             multi-temporal wrappers (PASTIS, PLANTEUR); ``None`` keeps each dataset's
             own default.
+        shuffle_train: If ``False``, the training loader keeps the dataset order.
 
     Returns:
         Either ``(train_dataset, train_loader, test_loader)`` or, when
@@ -321,7 +324,7 @@ def get_datasets(  # noqa: PLR0913 - public dataset loading options.
         ) from error
 
     train_loader = _make_loader(
-        train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers
+        train_ds, batch_size=batch_size, shuffle=shuffle_train, num_workers=num_workers
     )
     val_loader = _make_loader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
     test_loader = _make_loader(

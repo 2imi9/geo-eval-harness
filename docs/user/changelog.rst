@@ -4,7 +4,29 @@ Changelog
 Unreleased
 ----------
 
-* The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates. Enable them with ``intrinsic_dim.enabled: true``.
+* ``--methods few_shot`` trains the linear probe on episodes of ``k`` training examples per class (``classification.few_shot``). Rows go to ``results/few_shot/<model name>.csv``.
+
+* Classification runs read the training split in dataset order instead of shuffling it, so intrinsic-dimension subsamples of the training split and the batch timed by ``profile`` change.
+
+* ``dynamic_earthnet``, ``m-forestnet``, ``spacenet2``, and ``spacenet7`` declare ``wavelength_um`` for every optical band, so wavelength-aware models such as DOFA, Panopticon, and RAMEN use the sensor's band centres instead of Sentinel-2 fallbacks or rejecting the band.
+
+* ``forestnet`` and ``m-forestnet`` use Landsat 8 OLI band centres, not the Sentinel-2 values inherited from GeoBench V2's band codes, so DOFA, Panopticon, and RAMEN see blue, red, and SWIR 2 at 0.482, 0.655, and 2.201 um.
+
+* timm models move the first sensor's red/green/blue triplet to the front when several sensors carry one, so the pretrained RGB weights see Planet RGB on ``dynamic_earthnet`` ``all`` and aerial RGB, instead of its near-infrared/green/blue order, on ``treesatai`` ``all``.
+
+* ``ramen_base`` adds AID, TreeSatAI, and m-pv4ger GSD overrides that keep their tiles within ``max_tokens``.
+
+* The SSL4EO-S12 Sentinel-1 presets (DeCUR, SoftCon, and FG-MAE) set ``clip_sigma: 2.0``, so model normalization scales dB to ``[0, 1]`` over mean ± 2 std as in pretraining instead of applying torchgeo's z-score.
+
+* ``torchgeo/croma_base_s1`` and ``torchgeo/croma_large_s1`` run CROMA's Sentinel-1 radar encoder on VV and VH through a new ``modality: sar`` option of ``TorchGeoCromaBench``.
+
+* ``eurosat-sar`` and ``eurosat-sar-spatial`` add Sentinel-1 VV/VH land-use classification on the standard and longitude-based EuroSAT splits.
+
+* CrossEarth-SAR presets run segmentation in float32 (``amp: off``, ``cache_dtype: float32``), since LoRA training overflows float16 in the MoE blocks.
+
+* ``clip/remoteclip_rn50`` defaults to ``pool: mean`` (2048-d averaged features) instead of the 1024-d attention-pooled projection.
+
+* The base installation includes ``torchid>=0.7.0`` for intrinsic-dimension estimates, and the ``id`` extra is removed. Enable them with ``intrinsic_dim.enabled: true``.
 
 * ``geo-eval-harness run`` defaults to ``--device auto``, preferring the current CUDA device, then MPS, then CPU.
 
@@ -12,6 +34,18 @@ Unreleased
 * Inference profiling supports Apple GPUs with ``--device mps`` in ``profile``, ``flops``, and image runs.
 
 * KNN uses exact brute-force search in PyTorch on CPU, CUDA, and MPS, so ``faissknn`` and FAISS are no longer installed. ``KNNClassifier`` drops its ``use_fp16`` argument, and the ``cosine`` and ``ip`` metrics now apply on CPU as well as GPU.
+
+* RAMEN ViT-B (``ramen_base``) supports optical and Sentinel-1 dB classification and segmentation with resolution-aware token resampling and SHA-256-verified weights. See :doc:`models`.
+
+* Landsat-Bench classification datasets ``eurosat-l``, ``eurosat-l-spatial``, ``bigearthnet-l``, and ``lc100-l`` provide seven Landsat 8 surface-reflectance bands.
+
+* CLIP and SatMAE++ RGB model normalization stretches Sentinel-2 reflectance inputs (``so2sat``, ``m-so2sat``, ``burn_scars``) like DN inputs instead of passing dark, unstretched reflectance to the encoder.
+
+* ``output.per_class_iou: true`` adds one ``IoU_class_<index>`` row per class next to each segmentation ``mIoU`` row.
+
+* New torchgeo presets cover the Sentinel-1 and Sentinel-2 DeCUR, FG-MAE, CLOSP, GeoCLOSP, and SoftCon checkpoints, the Sentinel-2 SeCo-Eco checkpoint, and the Satlas multi-image multispectral checkpoints. The ViT presets use the new ``TorchGeoViTBench`` wrapper.
+
+* ``flops`` chooses its default inputs from the model: Sentinel-1 checkpoints use VV and VH from Kuro Siwo, fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. Segmentation uses the selected inputs unless ``--seg-band-configs`` is set.
 
 0.5.0 (2026-11-23)
 ------------------

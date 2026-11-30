@@ -1,5 +1,7 @@
 """Check reference split sizes against available datasets; skip missing data."""
 
+from pathlib import Path
+
 import pytest
 
 from geo_eval_harness.datasets import get_bench_dataset_class
@@ -38,6 +40,8 @@ EXPECTED_SIZES: dict[str, dict[str, int]] = {
     "spacenet2": {"train": 5186, "val": 1461, "test": 2961},
     "spacenet7": {"train": 3500, "val": 652, "test": 1152},
     "eurosat": {"train": 16200, "val": 5400, "test": 5400},
+    "eurosat-sar": {"train": 16200, "val": 5400, "test": 5400},
+    "eurosat-sar-spatial": {"train": 16200, "val": 5400, "test": 5400},
     "resisc45": {"train": 18900, "val": 6300, "test": 6300},
     "ucmerced": {"train": 1260, "val": 420, "test": 420},
     "eurosat-spatial": {"train": 16200, "val": 5400, "test": 5400},
@@ -77,3 +81,18 @@ def test_split_sizes(dataset_name: str) -> None:
     assert actual == expected, (
         f"{dataset_name}: split sizes diverge from reference. expected={expected}, got={actual}"
     )
+
+
+def test_require_dataset_data_looks_where_each_loader_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for directory in ("aid", "geobenchv2/caffe", "classification_v1.0_wds/m-eurosat"):
+        (tmp_path / "data" / directory).mkdir(parents=True)
+    for name in ("aid", "caffe", "m-eurosat"):
+        try:
+            require_dataset_data(name)
+        except pytest.skip.Exception as error:  # allow-except: a skip is the regression under test
+            pytest.fail(str(error))
+    with pytest.raises(pytest.skip.Exception, match="kuro_siwo"):
+        require_dataset_data("kuro_siwo")

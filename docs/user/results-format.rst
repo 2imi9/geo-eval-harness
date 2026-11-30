@@ -19,6 +19,9 @@ All evaluation runs append rows to CSV files under ``results/`` (or ``--output-d
    * - ``results/intrinsic_dim/``
      - ``intrinsic_dim``
      - Intrinsic-dimension and feature-spectrum estimates — one-time per model.
+   * - ``results/few_shot/``
+     - ``linear-fewshot`` (and ``-std``)
+     - Few-shot linear probe episodes, one row each.
    * - ``results/compute_cost.csv`` (and ``compute_cost.md``, ``compute_cost_coverage.csv``, ``compute_cost_provenance.json``)
      - Compute-cost schema
      - Per-sample GFLOPs, parameter counts, and timing from ``geo-eval-harness flops``, plus curated sweep notes, coverage, and provenance.
@@ -71,10 +74,11 @@ Method values
 ============================= ==================================================================================
 ``method``                    Meaning
 ============================= ==================================================================================
-``knn5`` / ``knn5-std``       KNN-5 classification (multilabel KNN for ``m-bigearthnet``); ``-std`` is appended
+``knn5`` / ``knn5-std``       KNN-5 classification (multilabel KNN for multi-hot labels); ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
 ``linear`` / ``linear-std``   L-BFGS logistic regression with C-sweep on the validation set; ``-std`` is appended
                               when ``classification.feature_standardize`` is enabled. -> ``results/models/``
+``linear-fewshot``            Linear probe on one few-shot episode; ``-std`` as for ``linear``. -> ``results/few_shot/``
 ``intrinsic_dim``             Intrinsic-dimension estimates and centered feature-spectrum diagnostics on extracted embeddings.
                               Enable both with ``intrinsic_dim.enabled: true`` or set ``estimators: []`` for
                               spectrum-only output. -> ``results/intrinsic_dim/``
@@ -97,19 +101,17 @@ Column                 Description
 ====================== ============================================================
 ``dataset``            Dataset CLI name (e.g. ``m-eurosat``).
 ``method``             Probe or measurement name; see `Method values`_.
-``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``,
-                       ``id_<estimator>_<split>`` for intrinsic-dimension rows,
-                       or ``spectrum_<metric>_<split>`` for feature-spectrum rows).
+``metric_name``        Primary metric (``accuracy``, ``micro_mAP``, ``mIoU``, ``id_<estimator>_<split>`` for intrinsic-dimension rows, ``spectrum_<metric>_<split>`` for feature-spectrum rows, ``IoU_class_<index>`` for per-class IoU rows, or the measurement name on ``profile`` rows, such as ``gflops``).
 ``metric_value``       Point estimate.
-``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable).
-``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable).
+``ci_lower``           Bootstrap CI lower bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
+``ci_upper``           Bootstrap CI upper bound (0.0 when not applicable; NaN on ``IoU_class_<index>`` rows).
 ``feature_dim``        Embedding dimension produced by the backbone.
 ``best_c``             Best ``C`` from the logistic-regression sweep
                        (linear probe only, otherwise ``None``).
 ``best_lr``            Best learning rate (segmentation only).
 ``best_batch_size``    Best batch size (segmentation only).
-``n_train``            Train-split sample count.
-``n_val``              Validation-split sample count.
+``n_train``            Train-split sample count; the episode size for ``linear-fewshot`` rows.
+``n_val``              Validation-split sample count; 0 for ``linear-fewshot`` rows, which use none.
 ``n_test``             Test-split sample count.
 ``seed``               RNG seed used for the run.
 ``model``              Fully-qualified class from the resolved preset's ``target``.
@@ -118,7 +120,7 @@ Column                 Description
 ``image_size``         Input resize size (``None`` if no resizing).
 ``interpolation``      Resize interpolation mode.
 ``partition``          Dataset training partition, such as ``default`` or ``full``.
-``bands``              ``rgb`` / ``all`` / a sorted comma-joined list.
+``bands``              ``rgb`` / ``all`` / a comma-joined list in ``input.bands`` order.
 ``num_classes``        Dataset label count. It is also part of the resume key so
                        label-schema changes cannot reuse stale rows.
 ``config_hash``        SHA-256 fingerprint of the resolved model, preprocessing,
@@ -146,6 +148,8 @@ Column                 Description
 ``calibration_n_bins`` Number of histogram bins used for calibration metrics.
 ====================== ============================================================
 
+Few-shot rows add ``shots`` (examples per class) and ``episode_seed``, both part of their resume key.
+
 Segmentation rows also include ``boundary_iou`` (mean Boundary IoU) and ``boundary_iou_width`` (the boundary tolerance in pixels, rounded from 2% of the image diagonal), plus ``best_val_epoch`` and ``best_val_miou``: the epoch restored for test evaluation and its validation mIoU (see :ref:`segmentation-model-selection`).
 
 .. _segmentation-setup-columns:
@@ -167,7 +171,7 @@ Column                       Value on a segmentation row
 ``adaptation``               ``frozen``, ``lora`` (``lora_rank`` set) or ``full``
                              (``full_finetune``).
 ``decoder``                  ``segmentation.head`` (``upernet``, ``unet``, ...).
-``neck``                     ``segmentation.neck`` (``none`` or ``vit``).
+``neck``                     ``segmentation.neck`` (``none``, ``vit``, or ``vit_fine``).
 ``upsampler``                ``segmentation.upsampler`` (``none`` or ``anyup``).
 ``epochs``                   ``segmentation.epochs``, the configured maximum.
 ``head_lr``                  ``segmentation.learning_rate``.
@@ -233,11 +237,11 @@ Resume mode
 -----------
 
 With ``--resume`` or YAML ``output: {resume: true}``, the runner reads existing CSVs and
-skips any combination that already has a matching row.  Since profile and
-intrinsic-dim rows may live in their own files (see above), resume reads
-all three files -- ``results/models/<name>.csv``,
-``results/profiles/<name>.csv``, and ``results/intrinsic_dim/<name>.csv``
--- and unions their completed-metric keys.  The de-dup key is:
+skips any combination that already has a matching row.  Since profile,
+intrinsic-dim, and few-shot rows may live in their own files (see above), resume reads
+all four files -- ``results/models/<name>.csv``,
+``results/profiles/<name>.csv``, ``results/intrinsic_dim/<name>.csv``, and
+``results/few_shot/<name>.csv`` -- and unions their completed-metric keys.  The resume key is:
 
 .. code-block:: python
 

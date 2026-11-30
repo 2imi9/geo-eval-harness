@@ -45,7 +45,7 @@ Scientific notation such as ``1e-3`` is supported. Constructor options inside
 ``model.kwargs`` are passed to the selected constructor; they are not
 additional benchmark configuration fields.
 
-All four command configurations use integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
+Every command configuration uses integer ``schema_version: 1`` by default. If supplied, the version must be the integer ``1``; ``1.0``, booleans, strings, and other versions are rejected.
 
 Image runs
 ----------
@@ -158,8 +158,12 @@ Classification
        n_bins_knn: null
        n_bins_linear: 15
        temp_scale: false
+     few_shot:
+       shots: [1, 5, 10, 20]
+       episodes: 5
+       c: 1.0
 
-Select ``--methods knn``, ``--methods linear``, or ``--methods knn linear``.
+Select any of ``knn``, ``linear``, and ``few_shot`` with ``--methods``, for example ``--methods knn linear``.
 Linear-only runs do not require a KNN result. ``--knn-k``,
 ``--knn-device``, and ``--bootstrap-samples`` override the corresponding
 fields. A null KNN device inherits the feature-extraction device. On Apple Silicon, use ``run --device mps`` for feature extraction and KNN, or ``--knn-device mps`` to select MPS for KNN independently.
@@ -170,6 +174,8 @@ The linear probe selects regularization on validation data from ``c_count`` log-
 ``n_bins_knn: null`` uses ``knn_k + 1`` calibration bins.
 
 ``feature_standardize: true`` z-scores every embedding dimension with a mean and standard deviation fit on the training split, ``(x - mean) / sqrt(var + 1e-6)``, before KNN and the linear probe. Results are written under the methods ``knn<k>-std`` and ``linear-std``. Intrinsic-dimension and spectrum measurements use the unscaled embeddings.
+
+``few_shot`` trains the linear probe on balanced subsets of the training split (single-label datasets only). For each ``k`` in ``few_shot.shots`` and each episode seed below ``few_shot.episodes``, it draws ``k`` examples of every class and scores the test split. Episodes never use the validation split. With ``k >= 2``, C is chosen from the linear probe's grid by stratified ``min(k, 5)``-fold cross-validation inside the episode, with accuracy ties going to the smallest C; one-shot episodes use ``few_shot.c``. Features are divided by the episode's root mean squared distance from its mean so C has the same meaning for every model, and ``feature_standardize`` uses each episode's own statistics. Classification runs read the training split in dataset order, so every model draws the same episodes, and for one seed a smaller ``k`` selects a subset of a larger one. A ``k`` above the smallest training class size is skipped with a warning and stays pending, so ``--resume`` reloads the dataset until it is removed from ``few_shot.shots``. Rows go to ``results/few_shot/<model name>.csv`` as ``linear-fewshot`` (``linear-fewshot-std`` with ``feature_standardize``) with ``shots`` and ``episode_seed`` columns. Their ``config_hash`` ignores ``knn_k``, ``calibration.n_bins_knn``, ``linear.refit_train_val``, and ``calibration.temp_scale``.
 
 Segmentation
 ^^^^^^^^^^^^
@@ -287,7 +293,7 @@ Optional image measurements
      max_samples: 10000
      device: null
 
-These are additive passes within an image run, not the standalone ``profile`` command. ``estimators`` accepts ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. They require the ``id`` extra (Python ≥ 3.13); without it, an enabled pass that selects any estimator is a configuration error, so ``--dry-run`` reports it. ``estimators: []`` requests only the dependency-free feature-spectrum diagnostics. ``splits`` accepts ``train``, ``val``, and ``test``. ``max_samples`` must be at least 2; ``null`` removes the sample cap.
+These are additive passes within an image run, not the standalone ``profile`` command. ``estimators`` accepts the ``torchid`` estimators ``lPCA``, ``TwoNN``, ``MLE``, ``CorrInt``, ``MiND_ML``, ``KNN``, ``DANCo``, and ``FisherS``. ``estimators: []`` requests only the feature-spectrum diagnostics. ``splits`` accepts ``train``, ``val``, and ``test``. ``max_samples`` must be at least 2; ``null`` removes the sample cap.
 
 Results and resume
 ^^^^^^^^^^^^^^^^^^
@@ -301,7 +307,7 @@ Results and resume
      epoch_metrics: null
      per_class_iou: false
 
-``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, and intrinsic-dimension CSVs under ``intrinsic_dim/``. Filenames remain ``<model name>.csv``.
+``--output-dir`` sets ``output.directory``, the common root for all command outputs. Image runs append classification and segmentation CSVs under ``models/``, profiling CSVs under ``profiles/``, intrinsic-dimension CSVs under ``intrinsic_dim/``, and few-shot CSVs under ``few_shot/``. Filenames remain ``<model name>.csv``.
 
 To keep every output from an image run outside the tracked reference results:
 
@@ -465,7 +471,7 @@ Its YAML schema is independent of image runs:
      file: null
      resume: true
 
-``--band-source`` selects the dataset metadata. ``--band-configs rgb all`` selects RGB or all source bands. ``s2`` also selects all source bands, including twelve Sentinel-2 bands for the default CloudSen12 source. Use ``all`` for SAR or other sensor inputs so the CSV labels the selection correctly.
+By default, Sentinel-1 checkpoints use both VV and VH from Kuro Siwo. Fixed multispectral checkpoints use all CloudSen12 bands, and RGB-only modalities use RGB. An optical preset can set ``flops_band_config`` to ``rgb`` or ``all`` to select one input for the FLOPs command and compute sweep. Other models measure both RGB and all twelve CloudSen12 bands. Use ``--band-source`` and ``--band-configs`` to override these choices. Both ``all`` and ``s2`` select every source band. Segmentation uses the selected inputs unless you specify ``--seg-band-configs``.
 ``--image-size`` must be positive; synthetic inputs cannot use native
 dataset dimensions. ``--normalization`` has the same five choices as image
 runs. ``--probe-head`` is ``linear`` or ``mlp``, and
@@ -479,7 +485,7 @@ and dataset defaults; explicit ``[]`` clears them.
 
 ``segmentation.neck_policy: auto`` (``--seg-neck-policy auto``) inspects the configured feature maps to choose the ViT pyramid neck for one or four equal-resolution transformer maps, or the ``vit_fine`` neck for three equal-resolution maps followed by a finer map. Native feature pyramids retain their spatial scales. An explicit non-default ``probe.neck`` is preserved. The linear segmentation head also accepts the ViT neck.
 
-Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` is omitted when the model defines patch size in metres instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
+Segmentation rows count the complete backbone, neck, and decoder forward pass and time that same inference path in float32. ``gflops_head`` includes the neck; ``gflops_total`` includes the backbone, neck, and head. Rows record the actual hooked ``feature_shapes``, ``layers``, ``neck``, GPU name, precision, and timing batch size. ``n_tokens`` counts patch tokens, including padded edge patches for dynamic ViTs and separate spectral-group tokens for grouped encoders. It is omitted when the model defines patch size in metres instead of pixels. FLOP totals cover registered PyTorch operators, so unregistered operations can make them lower bounds.
 
 Resume identifies the resolved model, settings, hardware, and image size with ``config_hash``. Changing resolution, probe settings, timing, or GPU starts a distinct measurement.
 

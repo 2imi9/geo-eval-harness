@@ -27,34 +27,12 @@ from torch import nn
 from geo_eval_harness.datasets.base import BandSpec
 from geo_eval_harness.hub import fetch_pinned_file, load_checksums
 
-from ._band_mapping import canonical_band_name
+from ._band_mapping import SAR_SENSORS, canonical_band_name
 from ._normalization import NormalizationStrategy
 from ._thor_encoder import THOR_GROUP_GSD, THOR_GROUPS, GroupInput, ThorEncoder
 from .interface import BenchModel
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ThorVariant:
-    """Architecture and pinned Hugging Face weights of one THOR size."""
-
-    embed_dim: int
-    depth: int
-    num_heads: int
-    band_embed_dim: int
-    repo: str
-    revision: str
-
-
-# fmt: off
-THOR_VARIANTS: dict[str, ThorVariant] = {
-    "tiny": ThorVariant(192, 12, 3, 32, "FM4CS/THOR-1.0-tiny", "68ac85debb6c5832e03636e97d8aca8c8eb8cb6e"),
-    "small": ThorVariant(384, 12, 6, 64, "FM4CS/THOR-1.0-small", "53ad6f52e6f98ebeec77abd1c42e60bed5bd5e57"),
-    "base": ThorVariant(768, 12, 12, 128, "FM4CS/THOR-1.0-base", "9c13d7b8f7bd996c6109e1c61620eeffb543ab9a"),
-    "large": ThorVariant(1024, 24, 16, 256, "FM4CS/THOR-1.0-large", "7c1b1726552f1fa8652e407b857be8b0e8f1981a"),
-}
-# fmt: on
 
 #: THOR channel of each canonical Sentinel-2 band (B10 cirrus was not pretrained).
 S2_CHANNELS: dict[str, str] = {
@@ -78,7 +56,28 @@ S1_CHANNELS: dict[str, str] = {
     "hh": "S1:IW-HH",
     "hv": "S1:IW-HV",
 }
-_SAR_SENSORS = frozenset({"s1", "sar"})
+
+
+@dataclass(frozen=True)
+class ThorVariant:
+    """Architecture and pinned Hugging Face weights of one THOR size."""
+
+    embed_dim: int
+    depth: int
+    num_heads: int
+    band_embed_dim: int
+    repo: str
+    revision: str
+
+
+# fmt: off
+THOR_VARIANTS: dict[str, ThorVariant] = {
+    "tiny": ThorVariant(192, 12, 3, 32, "FM4CS/THOR-1.0-tiny", "68ac85debb6c5832e03636e97d8aca8c8eb8cb6e"),
+    "small": ThorVariant(384, 12, 6, 64, "FM4CS/THOR-1.0-small", "53ad6f52e6f98ebeec77abd1c42e60bed5bd5e57"),
+    "base": ThorVariant(768, 12, 12, 128, "FM4CS/THOR-1.0-base", "9c13d7b8f7bd996c6109e1c61620eeffb543ab9a"),
+    "large": ThorVariant(1024, 24, 16, 256, "FM4CS/THOR-1.0-large", "7c1b1726552f1fa8652e407b857be8b0e8f1981a"),
+}
+# fmt: on
 
 
 def _thor_channel(band: BandSpec) -> str:
@@ -91,7 +90,7 @@ def _thor_channel(band: BandSpec) -> str:
                 f"{sorted(S2_CHANNELS)}. List it in ignore_bands to drop it."
             )
         return S2_CHANNELS[name]
-    if sensor in _SAR_SENSORS:
+    if sensor in SAR_SENSORS:
         if name not in S1_CHANNELS:
             raise ValueError(
                 f"THOR has no Sentinel-1 band {band.name!r}; supported: {sorted(S1_CHANNELS)}."

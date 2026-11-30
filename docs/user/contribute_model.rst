@@ -63,13 +63,17 @@ Date-aware wrappers may override ``BenchModel.forward_batch(images, *, doy=None)
    kwargs:
      pretrained: true
 
-**4. Declare optional dependencies** in :file:`pyproject.toml` if your model
-requires packages beyond ``[project.dependencies]``:
+**4. Declare optional dependencies** in :file:`pyproject.toml` if your model requires packages beyond ``[project.dependencies]``. Add the extra beside the existing ``optional-dependencies`` keys under ``[project]``, and list it in ``optional-dependencies.all``:
 
 .. code-block:: toml
 
-   [project.optional-dependencies]
-   newmodel = ["newpackage>=1.0"]
+   optional-dependencies.all = [
+     # Keep the existing extras.
+     "geo-eval-harness[newmodel]",
+   ]
+   optional-dependencies.newmodel = [
+     "newpackage>=1.0",
+   ]
 
 Install the extra locally to confirm it resolves:
 
@@ -89,10 +93,7 @@ Weights
 
 * Pretrained weights must be **publicly accessible without authentication**.
   `HuggingFace Hub <https://huggingface.co/models>`_ is the preferred host.
-* The model must load after a fresh ``pip install 'geo-eval-harness[<newextra>]'``
-  with no manual file placement.  Use
-  `huggingface_hub.hf_hub_download <https://huggingface.co/docs/huggingface_hub/>`_
-  or an equivalent auto-download call inside your ``__init__``.
+* The model must load after a fresh ``pip install 'geo-eval-harness[<newextra>]'`` with no manual file placement. Download Hugging Face weights inside ``__init__`` with ``geo_eval_harness.hub.fetch_pinned_file``, passing a full commit hash and the file's SHA-256 digest, as :file:`src/geo_eval_harness/models/smarties.py` does. Verify weights from any other host against a SHA-256 digest before loading them.
 * The weights URL must appear in the PR description so reviewers can verify
   provenance.
 

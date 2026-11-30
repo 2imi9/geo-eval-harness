@@ -10,12 +10,12 @@ import torch.nn as nn
 
 from geo_eval_harness.datasets import get_bench_dataset_class
 from geo_eval_harness.datasets.base import BandSpec
+from geo_eval_harness.models._input_units import sar_db_converter
 from geo_eval_harness.models.terratorch_models import (
     TerraTorchClayBench,
     TerraTorchPrithviBench,
     TerraTorchTerraMindBench,
     _build_backbone,
-    _sar_to_db,
 )
 
 terratorch_available = find_spec("terratorch") is not None
@@ -23,6 +23,21 @@ requires_terratorch = pytest.mark.skipif(
     not terratorch_available,
     reason="terratorch not installed",
 )
+
+_S2L2A_FULL = [
+    "coastal",
+    "blue",
+    "green",
+    "red",
+    "rededge1",
+    "rededge2",
+    "rededge3",
+    "nir",
+    "nir_narrow",
+    "watervapor",
+    "swir1",
+    "swir2",
+]
 
 
 def _bands(names: list[str], sensor: str = "s2") -> list[BandSpec]:
@@ -201,22 +216,6 @@ def test_clay_without_any_clay_band_raises(mock_registry: dict[str, Any]) -> Non
     with pytest.raises(ValueError, match="none of the target bands"):
         TerraTorchClayBench(bands=_bands(["vv", "vh"], sensor="sar"), normalization="identity")
     assert mock_registry["build_calls"] == []
-
-
-_S2L2A_FULL = [
-    "coastal",
-    "blue",
-    "green",
-    "red",
-    "rededge1",
-    "rededge2",
-    "rededge3",
-    "nir",
-    "nir_narrow",
-    "watervapor",
-    "swir1",
-    "swir2",
-]
 
 
 def test_terramind_full_s2l2a_no_band_selection(mock_registry: dict[str, Any]) -> None:
@@ -404,7 +403,7 @@ def test_terramind_sar_to_db_converts_only_selected_linear_channels() -> None:
     images = torch.tensor([7.0, -20.0, 0.1]).view(1, 3, 1, 1)
     original = images.clone()
 
-    actual = _sar_to_db(bands, [2, 1])(images)
+    actual = sar_db_converter(bands, [2, 1])(images)
 
     torch.testing.assert_close(actual, torch.tensor([7.0, -20.0, -10.0]).view_as(images))
     torch.testing.assert_close(images, original)

@@ -5,11 +5,22 @@ SAR wrappers convert linear power to dB when required by their normalization pol
 They then apply model-specific per-band normalization.
 """
 
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 
 import torch
 
 from geo_eval_harness.datasets.base import BandSpec
+from geo_eval_harness.errors import UnsupportedNormalizationError
+
+# ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
+# https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
+_S2_TCI_SATURATION_DN = 3558.0
+
+# USGS Landsat Collection 2 Level-2 surface reflectance scale and additive offset:
+# https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
+_LANDSAT_C2_L2_SCALE = 0.0000275
+_LANDSAT_C2_L2_OFFSET = -0.2
 
 
 class InputUnit(StrEnum):
@@ -20,16 +31,6 @@ class InputUnit(StrEnum):
     REFLECTANCE_0_1 = "reflectance_0_1"  # already-normalised, ~0..1 (2.8 max in m-so2sat)
     UINT8 = "uint8"  # 0..255 NAIP / Landsat L1
     S2_TCI = "s2_tci"  # 0..255 Sentinel-2 L1C true-colour image; never detected from data
-
-
-# ESA's L1C TCI saturates at 255 for DN 3558 (reflectance 0.3558):
-# https://sentinel.esa.int/web/sentinel/user-guides/sentinel-2-msi/definitions
-_S2_TCI_SATURATION_DN = 3558.0
-
-# USGS Landsat Collection 2 Level-2 surface reflectance scale and additive offset:
-# https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products
-_LANDSAT_C2_L2_SCALE = 0.0000275
-_LANDSAT_C2_L2_OFFSET = -0.2
 
 
 def detect_input_unit(bands: list[BandSpec]) -> InputUnit:
@@ -125,9 +126,44 @@ def to_s2_tci(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
     return (dn * (255.0 / _S2_TCI_SATURATION_DN)).clamp(0.0, 255.0)
 
 
+def to_rgb_display_scale(images: torch.Tensor, src: InputUnit) -> torch.Tensor:
+    """Bring RGB values into the ``[0, 1]`` scale of 8-bit display imagery.
+
+    Sentinel-2 DN and reflectance are stretched like ESA's TCI, where reflectance 0.3558 maps
+    to 1, because plain reflectance (mean near 0.1) is much darker than the natural images that
+    RGB-pretrained models saw. Other units use :func:`to_reflectance`.
+    """
+    if src in (InputUnit.S2_DN, InputUnit.REFLECTANCE_0_1):
+        return to_s2_tci(images, src) / 255.0
+    return to_reflectance(images, src)
+
+
 def linear_power_to_db(images: torch.Tensor) -> torch.Tensor:
     """Convert SAR linear power to dB, flooring power at 1e-6 without mutating inputs."""
     return 10.0 * torch.log10(images.clamp(min=1e-6))
+
+
+def sar_db_converter(
+    bands: list[BandSpec], indices: Sequence[int]
+) -> Callable[[torch.Tensor], torch.Tensor]:
+    """Return a converter from the bands' declared SAR unit to dB for the selected channels."""
+    undeclared = [bands[i].name for i in indices if bands[i].unit not in ("db", "linear_power")]
+    if undeclared:
+        raise UnsupportedNormalizationError(
+            f"Model-native SAR normalization needs SAR bands in 'db' or 'linear_power'; "
+            f"{undeclared} declare no unit. Use --normalization dataset."
+        )
+    log_channels = [i for i in indices if bands[i].unit == "linear_power"]
+
+    if not log_channels:
+        return lambda x: x
+
+    def convert(x: torch.Tensor) -> torch.Tensor:
+        x = x.clone()
+        x[:, log_channels] = linear_power_to_db(x[:, log_channels])
+        return x
+
+    return convert
 
 
 def convert_unit(images: torch.Tensor, src: InputUnit, dst: InputUnit) -> torch.Tensor:

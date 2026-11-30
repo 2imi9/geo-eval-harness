@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 import torch
 from filelock import FileLock
+from timm.layers import PatchEmbed
 from torch import nn
 
 from geo_eval_harness.bands import BandCompatibilityError
@@ -212,15 +213,15 @@ def _probe_gflops(
 
 
 def _n_tokens(model: nn.Module, image_size: int) -> int | None:
-    """Return the patch-token count, or ``None`` for CNN backbones.
-
-    ``forward_patch_features`` returns pooled ``(B, D)`` embeddings, not token counts.
-    Use the patch grid, ``n_tokens ~ (image_size / patch)^2``, excluding CLS and register tokens.
-    """
+    """Count patch tokens across spectral groups, including padded edge patches when enabled."""
     if getattr(model, "patch_size_unit", "pixels") != "pixels":
         return None
+    groups = getattr(model, "num_patch_groups", 1)
     patch: tuple[int, int] | None = None
     for module in model.modules():
+        if isinstance(module, PatchEmbed):
+            height, width = module.dynamic_feat_size((image_size, image_size))
+            return groups * height * width
         p = getattr(module, "patch_size", None)
         if isinstance(p, (tuple, list)) and len(p) == 2:
             patch = (int(p[0]), int(p[1]))
@@ -232,7 +233,7 @@ def _n_tokens(model: nn.Module, image_size: int) -> int | None:
     if patch is None or patch[0] <= 0 or patch[1] <= 0:
         return None
     # Use measured image_size, not grid_size: non-native resolutions change the attention cost.
-    return (image_size // patch[0]) * (image_size // patch[1])
+    return groups * (image_size // patch[0]) * (image_size // patch[1])
 
 
 def _flops_row(
@@ -445,7 +446,7 @@ def main(config: FlopsConfig) -> None:
     completed = _load_completed(output_path) if cfg.output.resume else frozenset()
 
     n_written = 0
-    n_skipped = 0
+    resumed = False
 
     for band_config in cfg.input.band_configs:
         if _is_terramind(preset):
@@ -458,7 +459,6 @@ def main(config: FlopsConfig) -> None:
 
         model = _build_model(preset, band_specs, normalization, band_config)
         if model is None:
-            n_skipped += 1
             continue
         model.to(device).eval()
         model.probe_input_size = image_size
@@ -475,11 +475,11 @@ def main(config: FlopsConfig) -> None:
 
         cls_key = cell_key(base_meta, "classification")
         if cls_key in completed:
+            resumed = True
             logger.info("Skip (%s, %s, classification) — already done", model_name, band_config)
         else:
             row = classification_row(cfg, model, base_meta, device)
             if row is None:
-                n_skipped += 1
                 del model
                 _free(device)
                 continue
@@ -493,13 +493,15 @@ def main(config: FlopsConfig) -> None:
         del model
         _free(device)
 
-    logger.info(
-        "Wrote %d rows for %s (%d cells skipped) → %s",
-        n_written,
-        model_name,
-        n_skipped,
-        output_path,
-    )
+    if n_written:
+        logger.info("Wrote %d rows for %s → %s", n_written, model_name, output_path)
+    elif resumed:
+        logger.info("All compatible measurements for %s are already in %s", model_name, output_path)
+    else:
+        raise BandCompatibilityError(
+            f"No compatible inputs for {model_name} with {cfg.input.band_source} "
+            f"and band configs {cfg.input.band_configs}."
+        )
 
 
 def _now() -> str:

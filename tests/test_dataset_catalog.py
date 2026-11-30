@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
     from torch.utils.data import Dataset
 
+_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
+
 
 @pytest.fixture(params=["classification", "segmentation"])
 def registered_dataset(
@@ -118,9 +120,6 @@ def test_catalog_task_matches_registered_wrapper(capsys: pytest.CaptureFixture[s
     assert not mismatches
 
 
-_CLASSIFICATION = [name for name in list_datasets() if get_dataset_task(name) == "classification"]
-
-
 @pytest.mark.parametrize("name", _CLASSIFICATION)
 def test_classification_class_names_match_num_classes(name: str) -> None:
     cls = get_bench_dataset_class(name)
@@ -157,6 +156,22 @@ def test_m_eurosat_band_labels_match_raw_eurosat_statistics() -> None:
 def test_unknown_dataset_task_raises() -> None:
     with pytest.raises(KeyError, match="unregistered-dataset"):
         get_dataset_task("unregistered-dataset")
+
+
+def test_spectral_bands_declare_wavelengths() -> None:
+    # SAR and elevation have no optical wavelength; CaFFe and BRIGHT RGB repeat SAR as gray RGB.
+    non_spectral = {"s1", "s1_asc", "s1_desc", "sar", "dem", "elevation"}
+    sar_as_rgb = {"caffe", "bright-post-sar-rgb"}
+    missing = {
+        name: [
+            b.name
+            for b in get_bench_dataset_class(name).bands
+            if b.wavelength_um is None and b.sensor not in non_spectral
+        ]
+        for name in list_datasets()
+        if name not in sar_as_rgb
+    }
+    assert not {name: bands for name, bands in missing.items() if bands}
 
 
 def test_public_export_matches_registry() -> None:

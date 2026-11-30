@@ -55,6 +55,7 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
         {
             "name": "example",
             "target": "example.Model",
+            "flops_band_config": "all",
             "kwargs": {"features": 12},
             "input": {"image_size": 256},
             "segmentation": {"layers": ["deep"], "learning_rate": 0.02},
@@ -70,6 +71,7 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     monkeypatch.setattr("geo_eval_harness.config.flops.load_model_preset", lambda *a, **kw: preset)
     config = FlopsConfig(model=ModelConfig(name="example"))
     resolved, selected = config.resolve()
+    assert resolved.input.band_configs == resolved.segmentation.band_configs == ["all"]
     assert resolved.input.image_size == 384
     assert resolved.input.normalization == "model"
     assert resolved.segmentation.probe.layers == ["dataset"]
@@ -79,12 +81,13 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     explicit = FlopsConfig.model_validate(
         {
             "model": {"name": "example", "kwargs": {"features": 7}},
-            "input": {"image_size": 32, "normalization": "none"},
+            "input": {"image_size": 32, "normalization": "none", "band_configs": ["rgb"]},
             "segmentation": {"probe": {"layers": [], "temporal_pool": "mean"}},
             "output": {"resume": False},
         }
     )
     resolved, selected = explicit.resolve()
+    assert resolved.input.band_configs == resolved.segmentation.band_configs == ["rgb"]
     assert resolved.input.image_size == 32
     assert resolved.input.normalization == "none"
     assert resolved.segmentation.probe.layers == []
@@ -93,6 +96,23 @@ def test_presets_and_dataset_defaults_respect_explicit_values(
     assert selected.kwargs["features"] == 7
     assert config.segmentation.probe.layers == []
     assert preset.segmentation.layers == ["deep"]
+
+
+def test_sar_band_defaults_and_explicit_overrides() -> None:
+    model = {"name": "torchgeo/resnet50_s1_all_decur"}
+    inferred, _ = FlopsConfig.model_validate({"model": model}).resolve()
+    assert inferred.input.band_source == "kuro_siwo"
+    assert inferred.input.band_configs == inferred.segmentation.band_configs == ["all"]
+    explicit, _ = FlopsConfig.model_validate(
+        {
+            "model": model,
+            "input": {"band_source": "cloudsen12", "band_configs": ["rgb"]},
+            "segmentation": {"band_configs": []},
+        }
+    ).resolve()
+    assert explicit.input.band_source == "cloudsen12"
+    assert explicit.input.band_configs == ["rgb"]
+    assert explicit.segmentation.band_configs == []
 
 
 def test_explicit_null_target_and_empty_kwargs_preserve_selection() -> None:
