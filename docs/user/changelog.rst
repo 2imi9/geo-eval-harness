@@ -45,6 +45,8 @@ Unreleased
 
 * ``--methods few_shot`` runs the linear probe on episodes of ``k`` training examples per class, set by ``classification.few_shot``. Rows use the method ``linear-fewshot`` and the new ``shots`` and ``episode_seed`` columns.
 
+* ``--methods resample`` refits the linear probe on stratified bootstrap resamples of the training split, one per seed in ``classification.resample.seeds``. Rows use the method ``linear-resample``, with ``<metric>_mean`` and ``<metric>_std`` summaries over seeds.
+
 0.5.0 (2026-11-23)
 ------------------
 
